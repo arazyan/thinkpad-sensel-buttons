@@ -236,7 +236,8 @@ class Bridge:
             lo_top, hi_top = cfg["x_top_lo"], cfg["x_top_hi"]
             lo_bot, hi_bot = cfg["x_mid_lo"], cfg["x_mid_hi"]
             if not (0 < lo_top < hi_top < 1 and 0 < lo_bot < hi_bot < 1
-                    and 0 < cfg["y_dots"] < cfg["y_strip"] < 1):
+                    and 0 < cfg["y_dots"] < cfg["y_strip"] < 1
+                    and 0 < cfg["dots_window"] <= 2):
                 raise ValueError(f"out of range: {raw}")
             self.cfg = cfg
             log(f"zones loaded: {cfg}")
