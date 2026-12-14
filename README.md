@@ -67,6 +67,7 @@ middle tap = paste; L/R both rows = clicks.
 | `local-overrides.quirks` | `/etc/libinput/` |
 | `kcminputrc.snippet` | merge into `~/.config/kcminputrc` (user!) |
 | `zones-ui.py` | run ad hoc: `sudo ./zones-ui.py` → http://127.0.0.1:8123 |
+| `backup-config.sh` | snapshot `/etc/tp-scroll-bridge/zones.json` → `~/Documents/Backups/tp-scroll-bridge/` |
 | `cap-input.py` | run ad hoc for calibration/debug |
 
 ## Install / remove
