@@ -43,6 +43,17 @@ A root daemon + one libinput quirk + tap-to-click off:
    working).
 4. `kcminputrc.snippet` — pad tap-to-click must be OFF while the bridge
    runs, else every physical click doubles.
+5. All zone sizes live in `/etc/tp-scroll-bridge/zones.json`
+   (`y_strip`, `y_dots`, `x_mid_*` bottom-row, `x_top_*` dotted-row,
+   `dots_window`, `bottom`). The daemon hot-reloads it (mtime poll ~0.5 s,
+   no restart). `bottom: false` disables the bottom edge row entirely —
+   dotted row is then the only mouse-button row, bottom presses act as
+   plain LMB (no duplicate).
+6. `zones-ui.py` — visual editor for that JSON: pad-shaped page, drag the
+   L/M/R borders of both bands, toggle the bottom row, Save applies live.
+   While open it also flashes which zone your REAL presses land in
+   (daemon writes `/run/tp-scroll-bridge/last.json`), so tuning is
+   see-what-happens, not guesswork.
 
 Result: hold middle (either row) + push stick = smooth scroll; quick
 middle tap = paste; L/R both rows = clicks.
@@ -55,6 +66,7 @@ middle tap = paste; L/R both rows = clicks.
 | `tp-scroll-bridge.service` | `/etc/systemd/system/` |
 | `local-overrides.quirks` | `/etc/libinput/` |
 | `kcminputrc.snippet` | merge into `~/.config/kcminputrc` (user!) |
+| `zones-ui.py` | run ad hoc: `sudo ./zones-ui.py` → http://127.0.0.1:8123 |
 | `cap-input.py` | run ad hoc for calibration/debug |
 
 ## Install / remove
@@ -70,6 +82,7 @@ at context start.
 ## Debug / recalibrate
 
 ```bash
+sudo ./zones-ui.py            # visual zone editor (drag borders, Save = live)
 sudo systemctl set-environment TPSB_DEBUG=1 && sudo systemctl restart tp-scroll-bridge
 journalctl -u tp-scroll-bridge -f     # DBG press 272 (dotted-bar) at 20%,4%
 sudo systemctl unset-environment TPSB_DEBUG && sudo systemctl restart tp-scroll-bridge

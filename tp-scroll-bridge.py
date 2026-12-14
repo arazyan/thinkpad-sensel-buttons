@@ -56,6 +56,7 @@ pure-touch and keep working):
 Debug: TPSB_DEBUG=1  (journalctl -u tp-scroll-bridge -f)
 """
 import os
+import json
 import struct
 import sys
 import time
@@ -69,11 +70,27 @@ CLONE_NAME = "TrackPoint Bridge"
 CLONE_VID, CLONE_PID = 0x17EF, 0xABCD
 
 Y_STRIP = 0.85                   # libinput bottom-area edge (10mm or 15%)
-Y_DOTS = 0.12                    # dotted bar lives at Y 3-8% (measured)
-X_MID_LO, X_MID_HI = 0.375, 0.625  # libinput middle-button area
+Y_DOTS = 0.16                    # dotted-bar top strip depth (sensor flex
+                                 # measured to Y<=8%; margin below is roomier)
+X_MID_LO, X_MID_HI = 0.375, 0.625  # bottom-row middle zone (libinput math)
+X_TOP_LO, X_TOP_HI = 0.32, 0.68    # dotted-row middle zone (roomier: finger
+                                 # landings spread 19-25 / 50-53 / 85-90%)
 DOTS_WINDOW = 0.45               # s: force pulse after BTN_TOUCH that still
                                  # means a dotted-bar press (measured: dotted
                                  # <= ~0.4s, surface force-click >= ~1.0s)
+
+# zones-ui.py writes the JSON; the daemon mtime-polls and hot-reloads.
+# last.json = latest classified press, for the UI's live zone flash.
+CONFIG_PATH = "/etc/tp-scroll-bridge/zones.json"
+LAST_PATH = "/run/tp-scroll-bridge/last.json"
+
+DEFAULT_CFG = {"y_strip": Y_STRIP, "y_dots": Y_DOTS,
+               "x_mid_lo": X_MID_LO, "x_mid_hi": X_MID_HI,
+               "x_top_lo": X_TOP_LO, "x_top_hi": X_TOP_HI,
+               "dots_window": DOTS_WINDOW,
+               "bottom": True}   # bottom edge row emits L/M/R; False = the
+                                 # dotted row is the only mouse-button row
+                                 # (bottom presses act as plain LMB)
 
 EVIOCGRAB = 0x40044590
 EVIOCGABS0 = 0x80184540  # _IOC(_IOC_READ, 'E', 0x40, 24)
@@ -172,9 +189,9 @@ class Bridge:
         self.fd_pad = os.open(self.pad, os.O_RDONLY | os.O_NONBLOCK)
         y_max = abs_max(self.fd_pad, 1) or 2112
         x_max = abs_max(self.fd_pad, 0) or 3648
-        self.y_strip = int(y_max * Y_STRIP)
-        self.y_dots = int(y_max * Y_DOTS)
-        self.x_lo, self.x_hi = int(x_max * X_MID_LO), int(x_max * X_MID_HI)
+        self.x_max, self.y_max = x_max, y_max
+        self.cfg = dict(DEFAULT_CFG)
+        self.cfg_mtime = 0.0
 
         self.ui = UInput()
         self.fd_tp = os.open(self.tp, os.O_RDONLY | os.O_NONBLOCK)
@@ -187,21 +204,79 @@ class Bridge:
         self.press = None          # clone button mirrored from BTN_LEFT
         self.touch_down = (-1.0, (0, 0))  # (monotonic, pos) of last BTN_TOUCH-down
 
-        log(f"tp={self.tp} pad={self.pad} ystrip>={self.y_strip} "
-            f"ytop<={self.y_dots} xzones[{self.x_lo},{self.x_hi}] "
-            f"clone='{CLONE_NAME}' {CLONE_VID:04x}:{CLONE_PID:04x}")
+        try:
+            os.makedirs(os.path.dirname(LAST_PATH), exist_ok=True)
+            os.chmod(os.path.dirname(LAST_PATH), 0o755)
+        except OSError as e:
+            log(f"warn: telemetry dir: {e}")
+        self.load_config()
 
-    def zone(self, x, y):
-        if y >= self.y_strip:                    # bottom pad-edge bar
-            return self.zone_x(x)
-        return BTN_L                             # surface press -> left
+        log(f"tp={self.tp} pad={self.pad} clone='{CLONE_NAME}' "
+            f"{CLONE_VID:04x}:{CLONE_PID:04x}")
 
-    def zone_x(self, x):
-        if x < self.x_lo:
+    def load_config(self):
+        try:
+            m = os.stat(CONFIG_PATH).st_mtime
+        except OSError:
+            return
+        if m == self.cfg_mtime:
+            return
+        self.cfg_mtime = m
+        try:
+            with open(CONFIG_PATH) as f:
+                raw = json.load(f)
+            cfg = dict(DEFAULT_CFG)
+            for k in cfg:
+                v = raw.get(k)
+                if isinstance(cfg[k], bool):
+                    if isinstance(v, bool):
+                        cfg[k] = v
+                elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                    cfg[k] = float(v)
+            lo_top, hi_top = cfg["x_top_lo"], cfg["x_top_hi"]
+            lo_bot, hi_bot = cfg["x_mid_lo"], cfg["x_mid_hi"]
+            if not (0 < lo_top < hi_top < 1 and 0 < lo_bot < hi_bot < 1
+                    and 0 < cfg["y_dots"] < cfg["y_strip"] < 1):
+                raise ValueError(f"out of range: {raw}")
+            self.cfg = cfg
+            log(f"zones loaded: {cfg}")
+        except Exception as e:
+            log(f"warn: bad {CONFIG_PATH} ({e}); keeping current zones")
+
+    def zone_bottom(self, x):
+        lo, hi = self.cfg["x_mid_lo"] * self.x_max, self.cfg["x_mid_hi"] * self.x_max
+        if x < lo:
             return BTN_L
-        if x <= self.x_hi:
+        if x <= hi:
             return BTN_M
         return BTN_R
+
+    def zone_top(self, x):
+        lo, hi = self.cfg["x_top_lo"] * self.x_max, self.cfg["x_top_hi"] * self.x_max
+        if x < lo:
+            return BTN_L
+        if x <= hi:
+            return BTN_M
+        return BTN_R
+
+    def zone(self, x, y):
+        if (self.cfg["bottom"]
+                and y >= self.cfg["y_strip"] * self.y_max):  # bottom edge bar
+            return self.zone_bottom(x)
+        return BTN_L                                # surface press -> left
+
+    def publish(self, btn, src, x, y):
+        """last.json: the UI flashes the zone a real press landed in."""
+        try:
+            with open(LAST_PATH + ".tmp", "w") as f:
+                json.dump({"btn": btn, "src": src,
+                           "x": round(x / self.x_max, 4),
+                           "y": round(y / self.y_max, 4),
+                           "t": time.time()}, f)
+            os.replace(LAST_PATH + ".tmp", LAST_PATH)
+            os.chmod(LAST_PATH, 0o644)
+        except OSError:
+            pass
 
     def handle_tp(self):
         data = os.read(self.fd_tp, 8192)
@@ -241,14 +316,16 @@ class Bridge:
                 if code == BTN_L:
                     if value:
                         x, y = self.newest
-                        if (y <= self.y_dots
-                                and time.monotonic() - self.touch_down[0] <= DOTS_WINDOW):
-                            btn, src = self.zone_x(x), "dotted-bar"
+                        if (y <= self.cfg["y_dots"] * self.y_max
+                                and time.monotonic() - self.touch_down[0]
+                                <= self.cfg["dots_window"]):
+                            btn, src = self.zone_top(x), "dotted-bar"
                         else:
                             btn, src = self.zone(x, y), "surface"
                         self.press = btn
                         self.ui.button(btn, True)
-                        dbg(f"press {btn} ({src}) at {(100*x/3648):.0f}%,{(100*y/2112):.0f}%")
+                        self.publish(btn, src, x, y)
+                        dbg(f"press {btn} ({src}) at {(100*x/self.x_max):.0f}%,{(100*y/self.y_max):.0f}%")
                     elif self.press is not None:
                         self.ui.button(self.press, False)
                         dbg(f"release {self.press}")
@@ -266,11 +343,12 @@ class Bridge:
         try:
             while True:
                 try:
-                    for key, _ in sel.select(0.05):
+                    for key, _ in sel.select(0.5):
                         if key.fd == self.fd_tp:
                             self.handle_tp()
                         else:
                             self.handle_pad()
+                    self.load_config()   # stat-only unless zones.json changed
                 except OSError as e:
                     log(f"io error ({e}); exiting for clean restart")
                     return
