@@ -1,0 +1,12 @@
+[Unit]
+Description=TrackPoint middle-button scroll bridge (ThinkPad X1C Gen 12)
+Documentation=file:///opt/tp-scroll-bridge/tp-scroll-bridge.py
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/tp-scroll-bridge/tp-scroll-bridge.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

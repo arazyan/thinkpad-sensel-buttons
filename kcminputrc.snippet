@@ -1,0 +1,7 @@
+# Append to ~/.config/kcminputrc (as the DESKTOP user, not root).
+# Pad tap-to-click MUST stay off while the bridge runs: a physical click is
+# a short touch, and libinput's tap machine would synthesize an extra click
+# on top of the bridge's mirror. (Already applied on this machine.)
+# The [Libinput][VID][PID][name] header is what KDE writes per device:
+[Libinput][11311][40][SNSL0028:00 2C2F:0028 Touchpad]
+TapToClick=false

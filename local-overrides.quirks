@@ -1,0 +1,9 @@
+# ThinkPad X1 Carbon Gen 12: Sensel forcepad firmware reports TrackPoint
+# bar presses as bottom-strip touches + a raw BTN_LEFT pulse. libinput's
+# clickMethod-areas turns those into BTN_MIDDLE on the pad node, which
+# breaks TrackPoint middle-button scrolling (press and motion split across
+# devices). Strip the pulse; tp-scroll-bridge re-creates L/M/R on a
+# pointing-stick clone instead. Tap-to-click keeps working.
+[X1C12 forcepad raw button strip]
+MatchName=*2C2F:0028 Touchpad
+AttrEventCode=-BTN_LEFT
